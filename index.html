@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Pokemon Team Builder</title>
+  <style>
+    body{
+      font-family: Arial, sans-serif;
+      background:#bfe6f3;
+      display:flex;
+      justify-content:center;
+      padding:20px;
+    }
+
+    /* outer frame similar to screenshot */
+    .frame{
+      background:#fffdf4;
+      border:6px solid #d4a318;
+      border-radius:45px;
+      padding:22px 28px 28px;
+      width:720px;
+      box-sizing:border-box;
+    }
+
+    .top{
+      text-align:center;
+      margin-bottom:10px;
+    }
+
+    .label{
+      font-family: "Times New Roman", serif;
+      font-size: 18px;
+      margin-bottom:4px;
+    }
+
+    input{
+      padding:3px 6px;
+      width:220px;
+      border:1px solid #888;
+      font-size:14px;
+    }
+
+    button{
+      padding:3px 10px;
+      border:1px solid #888;
+      background:#eee;
+      cursor:pointer;
+      font-size:14px;
+    }
+
+    #error{
+      color:red;
+      text-align:center;
+      min-height:1.1em;
+      margin:6px 0;
+    }
+
+    /* placeholder image box like sample */
+    #image-box{
+      height: 260px;
+      display:flex;
+      align-items:center;
+      justify-content:center;
+      margin-top:10px;
+    }
+
+    #pokemon-image{
+      max-width:260px;
+      max-height:260px;
+      image-rendering: pixelated; /* makes placeholder look blocky */
+    }
+
+    .audio-row{
+      display:flex;
+      justify-content:center;
+      margin: 10px 0 16px;
+    }
+    audio{
+      width: 420px;
+    }
+
+    .moves-row{
+      display:flex;
+      justify-content:center;
+      gap:22px;
+      margin-bottom:12px;
+    }
+
+    select{
+      width:250px;
+      padding:2px 4px;
+      border:1px solid #888;
+      font-size:14px;
+    }
+
+    .add-row{
+      display:flex;
+      justify-content:center;
+      margin:10px 0 18px;
+    }
+
+    h2{
+      text-align:center;
+      margin: 0 0 10px;
+      font-size:34px;
+      font-weight:700;
+    }
+
+    table{
+      width:100%;
+      border-collapse:collapse;
+      margin-top:8px;
+    }
+
+    td, th{
+      border:1px solid #444;
+      padding:8px;
+      vertical-align:top;
+    }
+
+    .team-sprite{
+      width:65px;
+      height:65px;
+      object-fit:contain;
+      display:block;
+      margin:0 auto;
+    }
+
+    ul{
+      margin:6px 0 0;
+      padding-left:18px;
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+
+    <div class="top">
+      <div class="label">Name or ID</div>
+      <input id="pokemon-input" type="text" />
+      <button id="find-btn">Find</button>
+    </div>
+
+    <div id="error"></div>
+
+    <div id="image-box">
+      <!-- placeholder image first, replaced after fetch -->
+      <img id="pokemon-image" alt="pokemon" />
+    </div>
+
+    <div class="audio-row">
+      <!-- always visible, even before load -->
+      <audio id="pokemon-audio" controls></audio>
+    </div>
+
+    <div class="moves-row">
+      <div>
+        <select id="move-1"></select><br />
+        <select id="move-2"></select>
+      </div>
+      <div>
+        <select id="move-3"></select><br />
+        <select id="move-4"></select>
+      </div>
+    </div>
+
+    <div class="add-row">
+      <button id="add-btn">Add to Team</button>
+    </div>
+
+    <h2>Team</h2>
+
+    <table>
+      <tbody id="team-body">
+        <!-- added rows go here -->
+      </tbody>
+    </table>
+
+  </div>
+
+  <script>
+    const API_BASE = "https://pokeapi.co/api/v2/pokemon/";
+    const cache = {}; // cache responses to minimize API calls
+
+    const input = document.getElementById("pokemon-input");
+    const findBtn = document.getElementById("find-btn");
+    const addBtn = document.getElementById("add-btn");
+    const errorEl = document.getElementById("error");
+
+    const imgEl = document.getElementById("pokemon-image");
+    const audioEl = document.getElementById("pokemon-audio");
+    const teamBody = document.getElementById("team-body");
+
+    const moveSelects = [
+      document.getElementById("move-1"),
+      document.getElementById("move-2"),
+      document.getElementById("move-3"),
+      document.getElementById("move-4"),
+    ];
+
+    let currentPokemon = null;
+
+    // A tiny “blocky” placeholder (inline SVG data URL)
+    const PLACEHOLDER =
+      "data:image/svg+xml;charset=UTF-8," +
+      encodeURIComponent(`
+        <svg xmlns="http://www.w3.org/2000/svg" width="180" height="240">
+          <rect width="100%" height="100%" fill="#ffffff"/>
+          <g transform="translate(10,10)">
+            ${Array.from({length: 22}).map((_,r)=>(
+              Array.from({length: 16}).map((_,c)=>{
+                const colors = ["#ddd","#b39ddb","#5c6bc0","#ffcc80","#424242"];
+                const pick = (r*c + r + c) % colors.length;
+                return `<rect x="${c*10}" y="${r*10}" width="10" height="10" fill="${colors[pick]}"/>`;
+              }).join("")
+            )).join("")}
+          </g>
+        </svg>
+      `);
+
+    function setError(msg){ errorEl.textContent = msg || ""; }
+
+    function clearMoves(){
+      moveSelects.forEach(sel => sel.innerHTML = "");
+    }
+
+    function fillMoves(moves){
+      clearMoves();
+
+      const names = moves.map(m => m.move.name);
+      // optional: add a blank top option so it doesn't auto-pick the first real move
+      const makeOptions = (sel) => {
+        const blank = document.createElement("option");
+        blank.value = "";
+        blank.textContent = "";
+        sel.appendChild(blank);
+
+        names.forEach(name => {
+          const opt = document.createElement("option");
+          opt.value = name;
+          opt.textContent = name;
+          sel.appendChild(opt);
+        });
+
+        sel.selectedIndex = 0;
+      };
+
+      // If pokemon has no moves, still show blanks
+      if (names.length === 0) {
+        moveSelects.forEach(sel => {
+          const opt = document.createElement("option");
+          opt.value = "";
+          opt.textContent = "";
+          sel.appendChild(opt);
+        });
+        return;
+      }
+
+      moveSelects.forEach(makeOptions);
+    }
+
+    async function getPokemon(query){
+      const key = query.toLowerCase();
+
+      if (cache[key]) return cache[key];
+
+      const res = await fetch(API_BASE + key);
+      if (!res.ok) throw new Error("Pokemon not found.");
+
+      const data = await res.json();
+      cache[key] = data;
+      return data;
+    }
+
+    function displayPokemon(data){
+      currentPokemon = data;
+
+      // Image: prefer official artwork, fallback to sprite
+      const sprites = data.sprites || {};
+      const official =
+        sprites.other &&
+        sprites.other["official-artwork"] &&
+        sprites.other["official-artwork"].front_default;
+
+      imgEl.src = official || sprites.front_default || PLACEHOLDER;
+
+      // Audio: keep player visible always (sample shows it)
+      // Use cries.latest or cries.legacy if available
+      const cries = data.cries || {};
+      const cryUrl = cries.latest || cries.legacy || "";
+
+      if (cryUrl) {
+        audioEl.src = cryUrl;
+      } else {
+        // No cry available: remove src so it shows 0:00 / 0:00
+        audioEl.removeAttribute("src");
+        audioEl.load();
+      }
+
+      fillMoves(data.moves || []);
+    }
+
+    async function handleFind(){
+      setError("");
+      const q = input.value.trim();
+      if (!q){
+        setError("Enter a Pokemon name or ID.");
+        return;
+      }
+
+      try{
+        const data = await getPokemon(q);
+        displayPokemon(data);
+      } catch (e){
+        setError(e.message || "Error fetching Pokemon.");
+        currentPokemon = null;
+        imgEl.src = PLACEHOLDER;
+        audioEl.removeAttribute("src");
+        audioEl.load();
+        clearMoves();
+      }
+    }
+
+    function handleAdd(){
+      setError("");
+      if (!currentPokemon){
+        setError("Find a Pokemon first.");
+        return;
+      }
+
+      // collect chosen moves (ignore blanks)
+      const selectedMoves = moveSelects
+        .map(sel => sel.value)
+        .filter(v => v && v.trim().length > 0);
+
+      // Team row similar to sample
+      const tr = document.createElement("tr");
+
+      const tdImg = document.createElement("td");
+      const sprite = document.createElement("img");
+      sprite.className = "team-sprite";
+
+      // for team list, use small sprite if possible
+      const sprites = currentPokemon.sprites || {};
+      sprite.src = sprites.front_default || imgEl.src;
+      sprite.alt = currentPokemon.name;
+      tdImg.appendChild(sprite);
+
+      const tdMoves = document.createElement("td");
+      const name = document.createElement("strong");
+      name.textContent = currentPokemon.name;
+      tdMoves.appendChild(name);
+
+      const ul = document.createElement("ul");
+      // if no moves selected, still show 4 empty bullets? sample shows chosen moves,
+      // so we'll show chosen or show "(no moves selected)"
+      if (selectedMoves.length === 0) {
+        const li = document.createElement("li");
+        li.textContent = "(no moves selected)";
+        ul.appendChild(li);
+      } else {
+        selectedMoves.forEach(m => {
+          const li = document.createElement("li");
+          li.textContent = m;
+          ul.appendChild(li);
+        });
+      }
+      tdMoves.appendChild(ul);
+
+      tr.appendChild(tdImg);
+      tr.appendChild(tdMoves);
+      teamBody.appendChild(tr);
+    }
+
+    // events
+    findBtn.addEventListener("click", handleFind);
+    addBtn.addEventListener("click", handleAdd);
+
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") handleFind();
+    });
+
+    // initial state matches sample #1
+    imgEl.src = PLACEHOLDER;
+    audioEl.removeAttribute("src");
+    audioEl.load();
+    clearMoves();
+  </script>
+</body>
+</html>
